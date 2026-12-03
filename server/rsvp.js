@@ -8,8 +8,9 @@ export function rsvpFailureDetails(error) {
     try { data = JSON.parse(data); } catch { data = undefined; }
   }
   const status = Number(error?.response?.status);
-  const googleReasons = [data?.error?.status, ...(data?.error?.details ?? []).map(detail => detail?.reason), ...(data?.error?.errors ?? []).map(detail => detail?.reason)];
-  const text = [error?.message, error?.code, data?.error_description, typeof data?.error === 'string' ? data.error : data?.error?.message].filter(value => typeof value === 'string').join(' ');
+  const apiError = data?.error ?? error?.cause;
+  const googleReasons = [apiError?.status, ...(apiError?.details ?? []).map(detail => detail?.reason), ...(apiError?.errors ?? []).map(detail => detail?.reason)];
+  const text = [error?.message, error?.code, data?.error_description, typeof apiError === 'string' ? apiError : apiError?.message].filter(value => typeof value === 'string').join(' ');
   let reason = 'upstream_error';
   if (text.includes('RSVP_NOT_CONFIGURED')) reason = 'not_configured';
   else if (googleReasons.some(value => ['SERVICE_DISABLED', 'accessNotConfigured'].includes(value)) || /has not been used|SERVICE_DISABLED|accessNotConfigured/i.test(text)) reason = 'sheets_api_disabled';
@@ -24,7 +25,13 @@ export function rsvpFailureDetails(error) {
   else if (status === 429) reason = 'google_rate_limit';
   else if (/timeout|ETIMEDOUT|ECONNRESET/i.test(text)) reason = 'google_connection_failed';
   else if (text.includes('RSVP_WRITE_NOT_CONFIRMED')) reason = 'write_not_confirmed';
-  return { reason, ...(Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}) };
+  const details = { reason, ...(Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}) };
+  try {
+    const host = new URL(error.config.url).hostname;
+    if (host === 'oauth2.googleapis.com') details.stage = 'google_auth';
+    if (host === 'sheets.googleapis.com') details.stage = 'google_sheets';
+  } catch { /* No URL available, e.g. a key parsing error. */ }
+  return details;
 }
 
 // These are server-only variables, never VITE_* or sent to the browser.
