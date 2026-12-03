@@ -70,4 +70,5 @@ test('storage diagnostics classify failures without logging Google responses or 
   }
   assert.deepEqual(rsvpFailureDetails(new Error(secret)), { reason: 'upstream_error' });
   assert.deepEqual(rsvpFailureDetails(new Error('RSVP_NOT_CONFIGURED')), { reason: 'not_configured' });
+  assert.deepEqual(rsvpFailureDetails({ response: { status: 403, data: JSON.stringify({ error: { details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }) } }), { reason: 'google_scope_insufficient', status: 403 });
 });

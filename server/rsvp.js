@@ -3,12 +3,18 @@ import { validateRsvp } from '../src/rsvp.js';
 
 // Only log fixed categories: Google errors can contain credentials and guest data.
 export function rsvpFailureDetails(error) {
-  const data = error?.response?.data;
+  let data = error?.response?.data;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { data = undefined; }
+  }
   const status = Number(error?.response?.status);
+  const googleReasons = [data?.error?.status, ...(data?.error?.details ?? []).map(detail => detail?.reason), ...(data?.error?.errors ?? []).map(detail => detail?.reason)];
   const text = [error?.message, error?.code, data?.error_description, typeof data?.error === 'string' ? data.error : data?.error?.message].filter(value => typeof value === 'string').join(' ');
   let reason = 'upstream_error';
   if (text.includes('RSVP_NOT_CONFIGURED')) reason = 'not_configured';
-  else if (/has not been used|SERVICE_DISABLED|accessNotConfigured/i.test(text)) reason = 'sheets_api_disabled';
+  else if (googleReasons.some(value => ['SERVICE_DISABLED', 'accessNotConfigured'].includes(value)) || /has not been used|SERVICE_DISABLED|accessNotConfigured/i.test(text)) reason = 'sheets_api_disabled';
+  else if (googleReasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || /insufficient authentication scopes/i.test(text)) reason = 'google_scope_insufficient';
+  else if (googleReasons.includes('CONSUMER_INVALID')) reason = 'google_project_invalid';
   else if (/disabled|deleted|not found.*service account/i.test(text)) reason = 'service_account_unavailable';
   else if (/invalid.*signature|invalid jwt|invalid_grant/i.test(text)) reason = 'google_auth_rejected';
   else if (/unsupported|decoder|bad decrypt|private key/i.test(text)) reason = 'invalid_private_key';
@@ -82,7 +88,11 @@ export function createRsvpHandler(save = appendRsvp) {
       return send(200, { ok: true });
     } catch (error) {
       // Never log names, credentials or the Google error response body.
-      console.error('RSVP save failed', rsvpFailureDetails(error));
+      console.error('RSVP save failed', {
+        ...rsvpFailureDetails(error),
+        knownSheet: ['1bqBiYOuGHorrBZL2UX7Y9lk7VejdkruRzQZD7lzijFU', '1qkpMB4F8vAgbop6L8IaDNkxp8oDMXJONs_ELcSIEneQ'].includes(process.env.GOOGLE_SHEET_ID),
+        expectedServiceAccount: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL === 'wedding-rsvp@exemplary-oath-511110-a6.iam.gserviceaccount.com',
+      });
       return send(503, { ok: false });
     }
   };
