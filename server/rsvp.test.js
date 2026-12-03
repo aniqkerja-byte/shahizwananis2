@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRsvpHandler, appendRsvp } from './rsvp.js';
+import { createRsvpHandler, appendRsvp, rsvpFailureDetails } from './rsvp.js';
 
 async function request(body, save, overrides = {}) {
   const req = { method: 'POST', headers: { host: 'example.com', origin: 'https://example.com', 'content-type': 'application/json' }, body, ...overrides };
@@ -55,4 +55,19 @@ test('Google append targets the configured sheet with RAW values and no automati
   assert.match(sent.data.values[0][0], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.equal(sent.retry, false);
   await assert.rejects(appendRsvp({name:'Test',attendance:'no',pax:0}, env, {request:async () => ({data:{updates:{updatedRows:0}}})}), /WRITE_NOT_CONFIRMED/);
+});
+
+test('storage diagnostics classify failures without logging Google responses or guest data', () => {
+  const secret = 'private-key-and-guest-name';
+  for (const [status, error, expected] of [
+    [400, { error: 'invalid_grant', error_description: `Invalid JWT Signature. ${secret}` }, 'google_auth_rejected'],
+    [403, { error: { message: `The caller does not have permission ${secret}` } }, 'sheet_access_denied'],
+    [403, { error: { message: `Sheets API has not been used ${secret}` } }, 'sheets_api_disabled'],
+    [404, { error: { message: secret } }, 'sheet_not_found'],
+    [400, { error: { message: `Unable to parse range: RSVP ${secret}` } }, 'rsvp_tab_missing'],
+  ]) {
+    assert.deepEqual(rsvpFailureDetails({ response: { status, data: error } }), { reason: expected, status });
+  }
+  assert.deepEqual(rsvpFailureDetails(new Error(secret)), { reason: 'upstream_error' });
+  assert.deepEqual(rsvpFailureDetails(new Error('RSVP_NOT_CONFIGURED')), { reason: 'not_configured' });
 });

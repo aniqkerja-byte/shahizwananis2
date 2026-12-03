@@ -1,6 +1,26 @@
 import { JWT } from 'google-auth-library';
 import { validateRsvp } from '../src/rsvp.js';
 
+// Only log fixed categories: Google errors can contain credentials and guest data.
+export function rsvpFailureDetails(error) {
+  const data = error?.response?.data;
+  const status = Number(error?.response?.status);
+  const text = [error?.message, error?.code, data?.error_description, typeof data?.error === 'string' ? data.error : data?.error?.message].filter(value => typeof value === 'string').join(' ');
+  let reason = 'upstream_error';
+  if (text.includes('RSVP_NOT_CONFIGURED')) reason = 'not_configured';
+  else if (/has not been used|SERVICE_DISABLED|accessNotConfigured/i.test(text)) reason = 'sheets_api_disabled';
+  else if (/disabled|deleted|not found.*service account/i.test(text)) reason = 'service_account_unavailable';
+  else if (/invalid.*signature|invalid jwt|invalid_grant/i.test(text)) reason = 'google_auth_rejected';
+  else if (/unsupported|decoder|bad decrypt|private key/i.test(text)) reason = 'invalid_private_key';
+  else if (status === 403) reason = 'sheet_access_denied';
+  else if (status === 404) reason = 'sheet_not_found';
+  else if (/Unable to parse range/i.test(text)) reason = 'rsvp_tab_missing';
+  else if (status === 429) reason = 'google_rate_limit';
+  else if (/timeout|ETIMEDOUT|ECONNRESET/i.test(text)) reason = 'google_connection_failed';
+  else if (text.includes('RSVP_WRITE_NOT_CONFIRMED')) reason = 'write_not_confirmed';
+  return { reason, ...(Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}) };
+}
+
 // These are server-only variables, never VITE_* or sent to the browser.
 export async function appendRsvp(values, env = process.env, client) {
   const sheetId = env.GOOGLE_SHEET_ID;
@@ -62,7 +82,7 @@ export function createRsvpHandler(save = appendRsvp) {
       return send(200, { ok: true });
     } catch (error) {
       // Never log names, credentials or the Google error response body.
-      console.error('RSVP save failed', error.message === 'RSVP_NOT_CONFIGURED' ? 'not configured' : 'upstream error');
+      console.error('RSVP save failed', rsvpFailureDetails(error));
       return send(503, { ok: false });
     }
   };
